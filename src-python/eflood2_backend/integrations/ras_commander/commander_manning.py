@@ -30,27 +30,12 @@ from .commander_utils import (
 logger = logging.getLogger(__name__)
 
 try:
-    from ras_commander import HdfMesh, HdfBase, HdfUtils
+    from ras_commander import HdfLandCover, HdfMesh
     RAS_COMMANDER_AVAILABLE = True
-    logger.info("RAS Commander modules imported successfully")
+    logger.info("Módulos de RAS Commander importados exitosamente")
 except ImportError as e:
     RAS_COMMANDER_AVAILABLE = False
-    logger.warning(f"RAS Commander not available: {e}")
-    # Mock classes for development
-    class HdfMesh:
-        @staticmethod
-        def get_mesh_area_names(*args, **kwargs):
-            return []
-
-    class HdfBase:
-        @staticmethod
-        def get_datasets(*args, **kwargs):
-            return []
-
-    class HdfUtils:
-        @staticmethod
-        def get_hdf_info(*args, **kwargs):
-            return {}
+    logger.warning(f"RAS Commander no disponible: {e}")
 
 
 class CommanderManningAnalyzer:
@@ -79,66 +64,40 @@ class CommanderManningAnalyzer:
     @handle_ras_exceptions
     def get_manning_values_table(self) -> Dict[str, Any]:
         """
-        Obtiene tabla básica de valores de Manning usando RAS Commander
+        Obtiene valores reales de Manning's n desde el archivo HDF de geometría.
+
+        Utiliza HdfLandCover para extraer los valores preprocesados de n por celda,
+        la tabla de calibración por cobertura de suelo, y estadísticas por malla.
 
         Returns:
-            Dict con tabla de valores de Manning
+            Dict con valores reales de Manning del modelo HEC-RAS
         """
         try:
-            # Obtener información de datasets disponibles
-            # Nota: get_dataset_info solo imprime información, no retorna datos
-            # Por ahora, usaremos datos simulados basados en la estructura típica
-            manning_datasets = []
+            # Valores de n por celda (los valores que HEC-RAS realmente usa)
+            cell_df = HdfLandCover.get_preprocessed_mannings_n(str(self.hdf_file_path))
 
-            # Obtener información de mallas
-            mesh_names = HdfMesh.get_mesh_area_names(str(self.hdf_file_path))
+            # Tabla de calibración (clases de cobertura y sus valores de n)
+            cal_df = HdfLandCover.get_mannings_calibration_table(str(self.hdf_file_path))
 
-            # Si no hay mallas, usar valores por defecto
-            if not mesh_names:
-                mesh_names = ["2D Area 1"]
+            # Estadísticas resumidas por malla
+            stats_df = HdfLandCover.get_preprocessed_mannings_stats(str(self.hdf_file_path))
 
-            # Crear datos simulados basados en información real del archivo
-            manning_zones = []
-            calibration_zones = []
-
-            # Generar zonas base de Manning (simuladas pero realistas)
-            base_values = [0.025, 0.030, 0.035, 0.040, 0.045]  # Valores típicos de Manning
-            for i, mesh_name in enumerate(mesh_names):
-                zone_data = {
-                    "zone_id": i + 1,
-                    "manning_value": base_values[i % len(base_values)],
-                    "area": 1000.0 * (i + 1),  # Área simulada
-                    "description": f"Manning Zone {i + 1} - {mesh_name}",
-                    "mesh_area": mesh_name,
-                }
-                manning_zones.append(zone_data)
-
-            # Generar algunas zonas de calibración si hay múltiples mallas
-            if len(mesh_names) > 1:
-                for i in range(min(2, len(mesh_names))):
-                    calib_data = {
-                        "zone_id": len(manning_zones) + i + 1,
-                        "manning_value": 0.028 + (i * 0.005),
-                        "area": 500.0 * (i + 1),
-                        "description": f"Calibration Zone {i + 1}",
-                        "mesh_area": mesh_names[i],
-                    }
-                    calibration_zones.append(calib_data)
+            data = {
+                "cells": cell_df.to_dict(orient="records") if not cell_df.empty else [],
+                "calibration_table": cal_df.to_dict(orient="records") if cal_df is not None and not cal_df.empty else [],
+                "stats": stats_df.to_dict(orient="records") if not stats_df.empty else [],
+                "total_cells": len(cell_df),
+                "mesh_names": cell_df['mesh_name'].unique().tolist() if not cell_df.empty else [],
+            }
 
             return create_result_dict(
                 success=True,
-                data={
-                    "manning_zones": manning_zones,
-                    "calibration_zones": calibration_zones,
-                    "total_zones": len(manning_zones) + len(calibration_zones),
-                    "has_calibration": len(calibration_zones) > 0,
-                    "mesh_areas": mesh_names,
-                    "datasets_found": manning_datasets,
-                }
+                data=data,
+                message=f"Valores de Manning's n extraídos para {len(cell_df)} celdas",
             )
 
         except Exception as e:
-            logger.error(f"Error extracting Manning values table: {e}")
+            logger.error(f"Error extrayendo tabla de Manning: {e}")
             return create_result_dict(
                 success=False,
                 error=f"Error extrayendo tabla de Manning: {str(e)}"
@@ -148,62 +107,56 @@ class CommanderManningAnalyzer:
     @handle_ras_exceptions
     def get_comprehensive_manning_analysis(self) -> Dict[str, Any]:
         """
-        Análisis completo de valores de Manning
-        
+        Análisis completo de valores de Manning usando datos reales del HDF.
+
         Returns:
-            Dict con análisis completo de Manning
+            Dict con análisis completo de Manning incluyendo estadísticas,
+            tabla de calibración y polígonos de regiones.
         """
         try:
-            # Obtener tabla básica
+            # Obtener datos base
             basic_result = self.get_manning_values_table()
-            
+
             if not basic_result.get("success", False):
                 return basic_result
-            
+
             basic_data = basic_result.get("data", {})
-            manning_zones = basic_data.get("manning_zones", [])
-            calibration_zones = basic_data.get("calibration_zones", [])
-            
-            # Análisis estadístico
-            all_values = [zone["manning_value"] for zone in manning_zones + calibration_zones if zone["manning_value"] > 0]
-            
-            statistics = {}
-            if all_values:
-                statistics = {
-                    "min_value": min(all_values),
-                    "max_value": max(all_values),
-                    "mean_value": sum(all_values) / len(all_values),
-                    "total_values": len(all_values),
-                }
-            
-            # Obtener información de mallas
-            mesh_areas = []
+
+            # Estadísticas ya vienen calculadas por HdfLandCover
+            stats = basic_data.get("stats", [])
+
+            # Intentar obtener polígonos de regiones de calibración
+            region_polygons = []
             try:
-                mesh_names = HdfMesh.get_mesh_area_names(str(self.hdf_file_path))
-                mesh_areas = mesh_names if mesh_names else []
+                gdf = HdfLandCover.get_mannings_region_polygons(str(self.hdf_file_path))
+                if gdf is not None and not gdf.empty:
+                    region_polygons = gdf.drop(columns='geometry', errors='ignore').to_dict(orient='records')
             except Exception as e:
-                logger.warning(f"Error getting mesh areas: {e}")
-            
+                logger.warning(f"No se pudieron obtener polígonos de regiones: {e}")
+
+            # Obtener nombres de mallas
+            mesh_areas = basic_data.get("mesh_names", [])
+
             return create_result_dict(
                 success=True,
                 data={
-                    "base_manning_values": manning_zones,
-                    "calibration_manning_values": calibration_zones,
-                    "total_manning_zones": len(manning_zones),
-                    "total_calibration_zones": len(calibration_zones),
-                    "statistics": statistics,
+                    "cells": basic_data.get("cells", []),
+                    "calibration_table": basic_data.get("calibration_table", []),
+                    "total_cells": basic_data.get("total_cells", 0),
+                    "statistics": stats,
+                    "region_polygons": region_polygons,
                     "mesh_areas": mesh_areas,
                     "analysis_summary": {
-                        "has_base_values": len(manning_zones) > 0,
-                        "has_calibration_values": len(calibration_zones) > 0,
-                        "total_zones_analyzed": len(manning_zones) + len(calibration_zones),
+                        "has_cell_values": basic_data.get("total_cells", 0) > 0,
+                        "has_calibration_table": len(basic_data.get("calibration_table", [])) > 0,
+                        "has_region_polygons": len(region_polygons) > 0,
                         "mesh_areas_count": len(mesh_areas),
                     }
                 }
             )
-            
+
         except Exception as e:
-            logger.error(f"Error in comprehensive Manning analysis: {e}")
+            logger.error(f"Error en análisis completo de Manning: {e}")
             return create_result_dict(
                 success=False,
                 error=f"Error en análisis completo de Manning: {str(e)}"

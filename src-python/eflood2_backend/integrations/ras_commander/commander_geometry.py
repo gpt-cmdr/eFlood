@@ -284,46 +284,97 @@ class CommanderGeometryProcessor:
 
         return details
 
+    def _get_all_structures(self) -> Optional[gpd.GeoDataFrame]:
+        """Obtiene todas las estructuras del modelo usando HdfStruc.
+
+        Método auxiliar que cachea el resultado para evitar lecturas repetidas del HDF.
+        """
+        if not hasattr(self, '_cached_structures'):
+            try:
+                self._cached_structures = HdfStruc.get_structures(self.hdf_file_path)
+            except Exception:
+                self._cached_structures = None
+        return self._cached_structures
+
     def _analyze_bridges(self) -> Dict[str, Any]:
-        """Analiza puentes en el modelo."""
+        """Analiza puentes en el modelo usando HdfStruc.get_structures()."""
         try:
-            # Implementar análisis de puentes usando HdfStruc
+            all_structs = self._get_all_structures()
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            if 'Type' not in all_structs.columns:
+                return {"count": 0, "note": "La columna 'Type' no está disponible"}
+
+            bridges = all_structs[all_structs['Type'].str.contains('Bridge', case=False, na=False)]
             return {
-                "count": 0,
-                "note": "Análisis de puentes pendiente de implementación",
+                "count": len(bridges),
+                "names": bridges['Name'].tolist() if 'Name' in bridges.columns and not bridges.empty else [],
             }
         except Exception as e:
             return {"error": f"Error analizando puentes: {str(e)}"}
 
     def _analyze_culverts(self) -> Dict[str, Any]:
-        """Analiza alcantarillas en el modelo."""
+        """Analiza alcantarillas en el modelo usando HdfStruc."""
         try:
-            # Implementar análisis de alcantarillas usando HdfStruc
-            return {
-                "count": 0,
-                "note": "Análisis de alcantarillas pendiente de implementación",
+            all_structs = self._get_all_structures()
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            if 'Type' not in all_structs.columns:
+                return {"count": 0, "note": "La columna 'Type' no está disponible"}
+
+            culverts = all_structs[all_structs['Type'].str.contains('Culvert', case=False, na=False)]
+            result = {
+                "count": len(culverts),
+                "names": culverts['Name'].tolist() if 'Name' in culverts.columns and not culverts.empty else [],
             }
+
+            # Obtener propiedades hidráulicas específicas de alcantarillas
+            try:
+                culvert_hydraulics = HdfStruc.get_culvert_hydraulics(self.hdf_file_path)
+                if culvert_hydraulics is not None and not culvert_hydraulics.empty:
+                    result["hydraulics_available"] = True
+                    result["hydraulics_records"] = len(culvert_hydraulics)
+            except Exception:
+                pass
+
+            return result
         except Exception as e:
             return {"error": f"Error analizando alcantarillas: {str(e)}"}
 
     def _analyze_gates(self) -> Dict[str, Any]:
-        """Analiza compuertas en el modelo."""
+        """Analiza compuertas en el modelo usando HdfStruc.get_structures()."""
         try:
-            # Implementar análisis de compuertas usando HdfStruc
+            all_structs = self._get_all_structures()
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            if 'Type' not in all_structs.columns:
+                return {"count": 0, "note": "La columna 'Type' no está disponible"}
+
+            gates = all_structs[all_structs['Type'].str.contains('Gate', case=False, na=False)]
             return {
-                "count": 0,
-                "note": "Análisis de compuertas pendiente de implementación",
+                "count": len(gates),
+                "names": gates['Name'].tolist() if 'Name' in gates.columns and not gates.empty else [],
             }
         except Exception as e:
             return {"error": f"Error analizando compuertas: {str(e)}"}
 
     def _analyze_weirs(self) -> Dict[str, Any]:
-        """Analiza vertederos en el modelo."""
+        """Analiza vertederos en el modelo usando HdfStruc.get_structures()."""
         try:
-            # Implementar análisis de vertederos usando HdfStruc
+            all_structs = self._get_all_structures()
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            if 'Type' not in all_structs.columns:
+                return {"count": 0, "note": "La columna 'Type' no está disponible"}
+
+            weirs = all_structs[all_structs['Type'].str.contains('Weir', case=False, na=False)]
             return {
-                "count": 0,
-                "note": "Análisis de vertederos pendiente de implementación",
+                "count": len(weirs),
+                "names": weirs['Name'].tolist() if 'Name' in weirs.columns and not weirs.empty else [],
             }
         except Exception as e:
             return {"error": f"Error analizando vertederos: {str(e)}"}

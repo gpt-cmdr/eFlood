@@ -287,14 +287,32 @@ class CommanderInfrastructureAnalyzer:
     # ═══════════════════════════════════════════════════════════════════════════
 
     def _analyze_structures(self) -> Dict[str, Any]:
-        """Analiza estructuras generales del modelo."""
+        """Analiza todas las estructuras del modelo usando HdfStruc.get_structures()."""
         try:
-            # Obtener estructuras usando HdfStruc
-            # Nota: La implementación específica depende de los métodos disponibles
-            return {
-                "count": 0,
-                "note": "Análisis de estructuras generales pendiente de implementación específica",
-            }
+            all_structs = HdfStruc.get_structures(self.hdf_file_path)
+
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            summary = {"count": len(all_structs)}
+
+            # Desglosar por tipo si la columna existe
+            if 'Type' in all_structs.columns:
+                type_counts = all_structs['Type'].value_counts().to_dict()
+                summary["by_type"] = convert_numpy_types(type_counts)
+
+            # Atributos a nivel de grupo
+            try:
+                attrs_df = HdfStruc.get_geom_structures_attrs(self.hdf_file_path)
+                if attrs_df is not None and not attrs_df.empty:
+                    summary["group_attributes"] = convert_numpy_types(
+                        attrs_df.to_dict(orient='records')
+                    )
+            except Exception:
+                pass
+
+            return summary
+
         except Exception as e:
             return {"error": f"Error analizando estructuras: {str(e)}"}
 
@@ -331,24 +349,54 @@ class CommanderInfrastructureAnalyzer:
             return {"error": f"Error analizando estaciones de bombeo: {str(e)}"}
 
     def _analyze_bridges_culverts(self) -> Dict[str, Any]:
-        """Analiza puentes y alcantarillas."""
+        """Analiza puentes y alcantarillas usando HdfStruc."""
         try:
-            # Implementar análisis específico de puentes y alcantarillas
-            return {
-                "count": 0,
-                "note": "Análisis de puentes y alcantarillas pendiente de implementación",
-            }
+            all_structs = HdfStruc.get_structures(self.hdf_file_path)
+
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            result = {"count": 0, "bridges": 0, "culverts": 0}
+
+            if 'Type' in all_structs.columns:
+                bridges = all_structs[all_structs['Type'].str.contains('Bridge', case=False, na=False)]
+                culverts = all_structs[all_structs['Type'].str.contains('Culvert', case=False, na=False)]
+                result["bridges"] = len(bridges)
+                result["culverts"] = len(culverts)
+                result["count"] = len(bridges) + len(culverts)
+
+            # Propiedades hidráulicas de alcantarillas
+            try:
+                culvert_hydraulics = HdfStruc.get_culvert_hydraulics(self.hdf_file_path)
+                if culvert_hydraulics is not None and not culvert_hydraulics.empty:
+                    result["culvert_hydraulics_records"] = len(culvert_hydraulics)
+            except Exception:
+                pass
+
+            return result
+
         except Exception as e:
             return {"error": f"Error analizando puentes y alcantarillas: {str(e)}"}
 
     def _analyze_gates_weirs(self) -> Dict[str, Any]:
-        """Analiza compuertas y vertederos."""
+        """Analiza compuertas y vertederos usando HdfStruc."""
         try:
-            # Implementar análisis específico de compuertas y vertederos
-            return {
-                "count": 0,
-                "note": "Análisis de compuertas y vertederos pendiente de implementación",
-            }
+            all_structs = HdfStruc.get_structures(self.hdf_file_path)
+
+            if all_structs is None or all_structs.empty:
+                return {"count": 0, "note": "No se encontraron estructuras en el modelo"}
+
+            result = {"count": 0, "gates": 0, "weirs": 0}
+
+            if 'Type' in all_structs.columns:
+                gates = all_structs[all_structs['Type'].str.contains('Gate', case=False, na=False)]
+                weirs = all_structs[all_structs['Type'].str.contains('Weir', case=False, na=False)]
+                result["gates"] = len(gates)
+                result["weirs"] = len(weirs)
+                result["count"] = len(gates) + len(weirs)
+
+            return result
+
         except Exception as e:
             return {"error": f"Error analizando compuertas y vertederos: {str(e)}"}
 

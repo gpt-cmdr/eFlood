@@ -35,7 +35,7 @@ import pandas as pd
 
 # RAS Commander imports
 try:
-    from ras_commander import HdfBndry, HdfFluvialPluvial, HdfMesh, HdfPlan, RasUnsteady
+    from ras_commander import HdfBndry, HdfFluvialPluvial, HdfInfiltration, HdfMesh, HdfPlan, RasUnsteady
 
     RAS_COMMANDER_AVAILABLE = True
 except ImportError:
@@ -312,12 +312,24 @@ class CommanderFlowAnalyzer:
     # ═══════════════════════════════════════════════════════════════════════════
 
     def _analyze_flow_boundaries(self) -> Dict[str, Any]:
-        """Analiza condiciones de frontera de flujo."""
-        try:
-            # Obtener condiciones de frontera de flujo usando RAS Commander
-            flow_boundaries = HdfBndry.get_flow_boundaries(self.hdf_file_path)
+        """Analiza condiciones de frontera de flujo.
 
-            if flow_boundaries is None or flow_boundaries.empty:
+        Usa HdfBndry.get_bc_lines() y filtra por tipo 'Flow'.
+        """
+        try:
+            # get_bc_lines() retorna TODAS las líneas de condición de frontera
+            bc_gdf = HdfBndry.get_bc_lines(self.hdf_file_path)
+
+            if bc_gdf is None or bc_gdf.empty:
+                return {
+                    "count": 0,
+                    "note": "No se encontraron condiciones de frontera en el archivo HDF",
+                }
+
+            # Filtrar por tipo 'Flow' para obtener solo condiciones de flujo
+            flow_boundaries = bc_gdf[bc_gdf['Type'].str.contains('Flow', case=False, na=False)]
+
+            if flow_boundaries.empty:
                 return {
                     "count": 0,
                     "note": "No se encontraron condiciones de frontera de flujo",
@@ -327,9 +339,9 @@ class CommanderFlowAnalyzer:
                 "count": len(flow_boundaries),
                 "columns": list(flow_boundaries.columns),
                 "has_geometry": hasattr(flow_boundaries, "geometry"),
+                "boundary_names": flow_boundaries['Name'].tolist() if 'Name' in flow_boundaries.columns else [],
             }
 
-            # Estadísticas si hay datos numéricos
             numeric_cols = flow_boundaries.select_dtypes(include=[np.number]).columns
             if len(numeric_cols) > 0:
                 stats = flow_boundaries[numeric_cols].describe().to_dict()
@@ -341,12 +353,23 @@ class CommanderFlowAnalyzer:
             return {"error": f"Error analizando condiciones de flujo: {str(e)}"}
 
     def _analyze_stage_boundaries(self) -> Dict[str, Any]:
-        """Analiza condiciones de frontera de nivel."""
-        try:
-            # Obtener condiciones de frontera de nivel usando RAS Commander
-            stage_boundaries = HdfBndry.get_stage_boundaries(self.hdf_file_path)
+        """Analiza condiciones de frontera de nivel.
 
-            if stage_boundaries is None or stage_boundaries.empty:
+        Usa HdfBndry.get_bc_lines() y filtra por tipo 'Stage'.
+        """
+        try:
+            bc_gdf = HdfBndry.get_bc_lines(self.hdf_file_path)
+
+            if bc_gdf is None or bc_gdf.empty:
+                return {
+                    "count": 0,
+                    "note": "No se encontraron condiciones de frontera en el archivo HDF",
+                }
+
+            # Filtrar por tipo 'Stage' para obtener solo condiciones de nivel
+            stage_boundaries = bc_gdf[bc_gdf['Type'].str.contains('Stage', case=False, na=False)]
+
+            if stage_boundaries.empty:
                 return {
                     "count": 0,
                     "note": "No se encontraron condiciones de frontera de nivel",
@@ -356,9 +379,9 @@ class CommanderFlowAnalyzer:
                 "count": len(stage_boundaries),
                 "columns": list(stage_boundaries.columns),
                 "has_geometry": hasattr(stage_boundaries, "geometry"),
+                "boundary_names": stage_boundaries['Name'].tolist() if 'Name' in stage_boundaries.columns else [],
             }
 
-            # Estadísticas si hay datos numéricos
             numeric_cols = stage_boundaries.select_dtypes(include=[np.number]).columns
             if len(numeric_cols) > 0:
                 stats = stage_boundaries[numeric_cols].describe().to_dict()
@@ -370,50 +393,65 @@ class CommanderFlowAnalyzer:
             return {"error": f"Error analizando condiciones de nivel: {str(e)}"}
 
     def _analyze_precipitation(self) -> Dict[str, Any]:
-        """Analiza datos de precipitación."""
+        """Analiza condiciones de frontera de precipitación.
+
+        La precipitación en HEC-RAS se define como condición de frontera en
+        el archivo unsteady, no en HdfBndry. Se busca en las líneas BC con
+        tipo que contenga 'Precip'.
+        """
         try:
-            # Obtener datos de precipitación usando RAS Commander
-            precipitation_data = HdfBndry.get_precipitation(self.hdf_file_path)
+            bc_gdf = HdfBndry.get_bc_lines(self.hdf_file_path)
 
-            if precipitation_data is None or precipitation_data.empty:
-                return {"count": 0, "note": "No se encontraron datos de precipitación"}
+            if bc_gdf is None or bc_gdf.empty:
+                return {"count": 0, "note": "No se encontraron condiciones de frontera"}
 
-            analysis = {
-                "count": len(precipitation_data),
-                "columns": list(precipitation_data.columns),
-                "has_geometry": hasattr(precipitation_data, "geometry"),
+            # Buscar condiciones de precipitación en las BC lines
+            precip_bcs = bc_gdf[bc_gdf['Type'].str.contains('Precip', case=False, na=False)]
+
+            if precip_bcs.empty:
+                return {"count": 0, "note": "No se encontraron condiciones de precipitación"}
+
+            return {
+                "count": len(precip_bcs),
+                "columns": list(precip_bcs.columns),
+                "has_geometry": hasattr(precip_bcs, "geometry"),
+                "boundary_names": precip_bcs['Name'].tolist() if 'Name' in precip_bcs.columns else [],
             }
-
-            # Estadísticas si hay datos numéricos
-            numeric_cols = precipitation_data.select_dtypes(include=[np.number]).columns
-            if len(numeric_cols) > 0:
-                stats = precipitation_data[numeric_cols].describe().to_dict()
-                analysis["statistics"] = convert_numpy_types(stats)
-
-            return analysis
 
         except Exception as e:
             return {"error": f"Error analizando precipitación: {str(e)}"}
 
     def _analyze_infiltration(self) -> Dict[str, Any]:
-        """Analiza datos de infiltración."""
-        try:
-            # Obtener datos de infiltración usando RAS Commander
-            infiltration_data = HdfBndry.get_infiltration(self.hdf_file_path)
+        """Analiza datos de infiltración usando HdfInfiltration.
 
-            if infiltration_data is None or infiltration_data.empty:
+        HdfBndry no tiene método get_infiltration(). Los datos de infiltración
+        se encuentran en el HDF de geometría a través de HdfInfiltration.
+        """
+        try:
+            # Obtener parámetros base de infiltración desde el HDF de geometría
+            inf_df = HdfInfiltration.get_infiltration_baseoverrides(self.hdf_file_path)
+
+            if inf_df is None or inf_df.empty:
                 return {"count": 0, "note": "No se encontraron datos de infiltración"}
 
             analysis = {
-                "count": len(infiltration_data),
-                "columns": list(infiltration_data.columns),
-                "has_geometry": hasattr(infiltration_data, "geometry"),
+                "count": len(inf_df),
+                "columns": list(inf_df.columns),
+                "has_geometry": False,
             }
 
-            # Estadísticas si hay datos numéricos
-            numeric_cols = infiltration_data.select_dtypes(include=[np.number]).columns
+            # Intentar obtener nombres de regiones de infiltración
+            try:
+                region_names = HdfInfiltration.get_infiltration_region_names(self.hdf_file_path)
+                if region_names:
+                    analysis["region_names"] = region_names
+                    analysis["region_count"] = len(region_names)
+            except Exception:
+                pass
+
+            numeric_cols = inf_df.select_dtypes(include=[np.number]).columns
             if len(numeric_cols) > 0:
-                stats = infiltration_data[numeric_cols].describe().to_dict()
+                stats = inf_df[numeric_cols].describe().to_dict()
                 analysis["statistics"] = convert_numpy_types(stats)
 
             return analysis
